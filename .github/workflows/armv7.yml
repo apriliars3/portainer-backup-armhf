@@ -1,24 +1,48 @@
 name: armv7
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '0 4 * * *'
 permissions:
   contents: read
   packages: write
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/apriliars3/portainer-backup
     steps:
       - uses: actions/checkout@v4
-      - run: sed -i -E 's#^FROM (--platform=[^ ]+ )?node:[^ ]+#FROM \1node:22-alpine#' Dockerfile
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+        with:
+          repository: dockur/portainer-backup
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - id: check
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "schedule" ] && docker manifest inspect "$IMAGE:$SHA" >/dev/null 2>&1; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.build == 'true'
+        run: sed -i -E 's#^FROM (--platform=[^ ]+ )?node:[^ ]+#FROM \1node:22-alpine#' Dockerfile
+      - if: steps.check.outputs.build == 'true'
+        uses: docker/setup-qemu-action@v3
+      - if: steps.check.outputs.build == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.check.outputs.build == 'true'
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/arm/v7
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/portainer-backup:armv7
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ steps.check.outputs.sha }}
